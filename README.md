@@ -16,6 +16,20 @@
 
 `02`와 `03`은 `analysis_spec.md`를 커밋한 뒤에 처음 돌립니다. 결과물은 모두 `outputs/`에 생깁니다. 공용 상수와 함수는 `fx24.py`에 있습니다.
 
+## 대시보드
+
+| 파일 | 하는 일 |
+|---|---|
+| `04_live.py` | 2022-12-01부터 오늘까지 전부 다시 받기 → `db/fx24.sqlite` → 범위를 넘은 날, 날짜별 수준 변화 → 에이전트 토의 → `web/feed/dashboard.json` |
+| `live.py`, `agents.py` | 위에서 쓰는 함수. 사양은 `analysis_spec.md`의 "대시보드" 문단 |
+| `events.csv` | 사건 달력 (넣는 기준은 사양에 고정) |
+| `web/` | 화면. 서버 없이 `dashboard.json` 하나만 읽음 |
+
+- 예약 실행은 없습니다. 자료를 새로 만들 때 `python 04_live.py`를 돌리고, 바뀐 `db/`와 `web/feed/`를 커밋합니다.
+- 토의에는 `.env`의 `ANTHROPIC_API_KEY`가 필요합니다. 없으면 토의 없이 내보내고, 토의는 기준일마다 한 번만 만듭니다.
+- 화면 보기: `python -m http.server -d web 8000` → `localhost:8000` (예시 자료는 `localhost:8000/?sample`).
+- 점검: `python live.py`, `python agents.py` (합성 자료, 네트워크·키 없이), `node --test web/test.js`.
+
 ## 검증
 
 - `python fx24.py`: 합성 자료에 심은 효과를 분절회귀가 되찾는지 확인합니다.
