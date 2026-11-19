@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>24시간 외환시장과 원/달러 변동성</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="banners"></div>
+  <p id="loading" class="muted">불러오는 중…</p>
+  <noscript><p>이 페이지는 자바스크립트가 켜져 있어야 보입니다.</p></noscript>
+
+  <main id="page" hidden>
+    <header>
+      <h1>24시간 거래가 원/달러 변동성을 키웠을까?</h1>
+      <p class="answer">아니요, 커졌다는 증거는 없습니다.</p>
+      <p id="why"></p>
+      <dl id="stats" class="stats"></dl>
+    </header>
+
+    <nav class="tabs" aria-label="화면 고르기">
+      <a href="#daily">매일 점검</a>
+      <a href="#flagged">살펴볼 날·사건</a>
+      <a href="#talk">연구실 토의</a>
+    </nav>
+
+    <section id="p-daily" aria-label="매일 점검">
+      <p id="daily-lead"></p>
+      <div class="ranges" role="group" aria-label="차트 기간">
+        <button type="button" data-range="year" aria-pressed="true">최근 1년</button>
+        <button type="button" data-range="all" aria-pressed="false">전체</button>
+      </div>
+
+      <figure id="fig-a">
+        <h3 id="h-a">하루 변동과 예보 범위</h3>
+        <p id="read-a" class="readout"></p>
+        <svg id="chart-a" class="chart" role="img" aria-labelledby="h-a"></svg>
+        <ul class="keys">
+          <li class="k-line">|r| (%)</li>
+          <li class="k-band">Forecast band</li>
+          <li class="k-dot">Above band</li>
+          <li class="k-mark">Calendar event</li>
+        </ul>
+        <figcaption>
+          |r|은 15:30 종가 기준 하루 변동(%)이고, 예보 범위는 전날까지의 자료로 낸 5~95% 범위입니다.
+          <span id="cap-a"></span>
+        </figcaption>
+      </figure>
+
+      <figure id="fig-b">
+        <h3 id="h-b">날짜별 수준 변화와 경보선</h3>
+        <p id="read-b" class="readout"></p>
+        <svg id="chart-b" class="chart" role="img" aria-labelledby="h-b"></svg>
+        <ul class="keys">
+          <li class="k-line">τ (%p)</li>
+          <li class="k-dash">Threshold</li>
+          <li class="k-zone">Above threshold</li>
+        </ul>
+        <figcaption>
+          τ는 그 날짜 앞뒤 60거래일에 논문과 같은 회귀를 적용해 잰 하루 변동의 수준 변화입니다.
+          <span id="cap-b"></span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="p-flagged" aria-label="살펴볼 날과 사건 달력" hidden>
+      <h3>살펴볼 날과 구간</h3>
+      <div class="scroll"><table id="flagged"></table></div>
+
+      <h3>사건 달력</h3>
+      <p class="muted">날짜가 겹칠 뿐, 원인이라는 뜻은 아닙니다.</p>
+      <div class="scroll"><table id="events"></table></div>
+    </section>
+
+    <section id="p-talk" aria-label="연구실 토의" hidden>
+      <p id="talk-note"></p>
+      <div class="stage"><div id="room" class="room"></div></div>
+      <div class="controls">
+        <button type="button" id="play">재생</button>
+        <button type="button" id="next">다음</button>
+        <span id="progress" class="muted"></span>
+      </div>
+
+      <div id="talk-result">
+        <h3>토의 종합</h3>
+        <div id="summary"></div>
+        <details>
+          <summary>전체 발언 보기</summary>
+          <div class="transcript"><ol id="log"></ol></div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
