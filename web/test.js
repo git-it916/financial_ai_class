@@ -1,6 +1,6 @@
 // node --test web/test.js
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { bandD, monthTicks, niceTicks, pathD } from "./src/chart.js";
@@ -16,6 +16,9 @@ const withRow = (i, patch) => ({ ...sample, series: sample.series.with(i, { ...s
 const withMeta = (patch) => ({ ...sample, meta: { ...sample.meta, ...patch } });
 
 test("예시 자료는 약속을 지킨다", () => assert.deepEqual(validate(sample), []));
+const real = new URL("./feed/dashboard.json", import.meta.url);
+test("04_live.py가 내보낸 파일도 약속을 지킨다", { skip: !existsSync(real) }, () =>
+  assert.deepEqual(validate(JSON.parse(readFileSync(real, "utf8"))), []));
 test("예시 자료는 about 다섯 종류를 모두 쓴다", () =>
   assert.equal(new Set(sample.talk.messages.map((m) => m.about)).size, 5));
 test("토의가 없어도, 대사가 꼭 160자여도 통과", () => {

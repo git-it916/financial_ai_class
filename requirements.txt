@@ -4,3 +4,4 @@ statsmodels>=0.14
 scikit-learn>=1.4
 matplotlib>=3.8
 python-dotenv>=1.0
+anthropic

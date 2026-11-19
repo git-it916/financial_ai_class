@@ -11,10 +11,8 @@ import pandas as pd
 import statsmodels.api as sm
 from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.linear_model import LinearRegression, RidgeCV
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import TimeSeriesSplit
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 import fx24 as fx
 
@@ -22,8 +20,7 @@ panel = fx.load_panel()
 p = panel[(panel.date >= fx.TRAIN_START) & ~panel.holiday_adjacent].reset_index(drop=True)
 
 
-def ridge():
-    return make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 20), cv=TimeSeriesSplit(5)))
+ridge = fx.ridge
 
 
 def scores(y: pd.Series, yhat, bench) -> dict:

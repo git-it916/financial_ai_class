@@ -49,7 +49,7 @@ function renderTalk({ talk, agents, events }, onDate) {
     $("talk-note").textContent = "오늘은 토의가 없습니다.";
     return;
   }
-  $("talk-note").textContent = `LLM 에이전트 ${agents.length}명이 ${talk.date} 아침 자료로 나눈 토의입니다.`;
+  $("talk-note").textContent = `LLM 에이전트 ${agents.length}명이 ${talk.date}까지의 자료로 나눈 토의입니다.`;
 
   const overall = talk.messages.filter((m) => m.about === "overall");
   const dates = [...new Set(talk.messages.map((m) => m.date).filter(Boolean))].sort().reverse();

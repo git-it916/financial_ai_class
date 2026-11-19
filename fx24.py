@@ -1,10 +1,16 @@
 """공용 상수와 함수. `python fx24.py`를 실행하면 합성 자료로 분절회귀를 점검합니다."""
+import io
+import json
 from pathlib import Path
 
 import matplotlib as mpl
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
+from sklearn.linear_model import RidgeCV
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parent
 RAW, PROC = ROOT / "data" / "raw", ROOT / "data" / "processed"
@@ -76,6 +82,82 @@ def placebo_t0(p: pd.DataFrame) -> list[int]:
     t0 = list(range(int(ts.min()), int(ts.max()) + 1, step))
     assert max(t0) + N_MAIN <= 0, "가짜 시행일 창이 실제 시행일과 겹침"
     return t0
+
+
+def ridge():
+    """AI-2와 대시보드 범위 모델이 같이 쓰는 릿지."""
+    return make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 20), cv=TimeSeriesSplit(5)))
+
+
+# 자료 받기와 패널 만들기. 01_data.py(논문, data/raw에 저장)와 live.py(대시보드, DB에 저장)가 같이 씁니다.
+ECOS = {  # 이름: (통계표, 항목). 731Y003 = 원/달러 일별, 817Y002 = 시장금리 일별
+    "open": ("731Y003", "0000002"),
+    "close_1530": ("731Y003", "0000003"),
+    "low": ("731Y003", "0000004"),
+    "high": ("731Y003", "0000005"),
+    "close_end": ("731Y003", "0000013"),  # 02:00(2024-07-01~) / 06:00(2026-07-06~) 종가
+    "kr10y": ("817Y002", "010210000"),
+}
+FRED = {"vix": "VIXCLS", "dollar": "DTWEXBGS", "us10y": "DGS10", "jpy": "DEXJPUS", "twd": "DEXTAUS"}
+
+
+def ecos_url(stat: str, item: str, start: str, end: str, key: str) -> str:
+    s, e = start.replace("-", ""), end.replace("-", "")
+    return f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/10000/{stat}/D/{s}/{e}/{item}"
+
+
+def parse_ecos(body: bytes, name: str) -> pd.Series:
+    block = json.loads(body)["StatisticSearch"]
+    assert int(block["list_total_count"]) == len(block["row"]), f"{name}: 한 번에 다 받지 못함"
+    rows = pd.DataFrame(block["row"])
+    return pd.Series(pd.to_numeric(rows.DATA_VALUE, errors="coerce").values,
+                     index=pd.to_datetime(rows.TIME, format="%Y%m%d"), name=name)
+
+
+def fred_url(sid: str, start: str, end: str) -> str:
+    return f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={start}&coed={end}"
+
+
+def parse_fred(body: bytes, sid: str, name: str) -> pd.Series:
+    df = pd.read_csv(io.BytesIO(body), index_col=0, parse_dates=True)
+    return pd.to_numeric(df[sid], errors="coerce").rename(name)
+
+
+def chg(x: pd.Series) -> pd.Series:
+    """패널 행 사이 로그 변화(%)의 크기. r_t와 같은 거래일 간격이지만 시각은 반나절쯤 앞선다 (미국 날짜 t−2→t−1)."""
+    return (100 * np.log(x).diff()).abs()
+
+
+def build_panel(kr: pd.DataFrame, us: pd.DataFrame, holidays) -> pd.DataFrame:
+    """거래일 = 15:30 종가가 있는 날에서 holidays(전환 후 공휴일)를 뺀 날. 날짜가 인덱스."""
+    kr = kr.assign(kr10y=kr.kr10y.ffill())  # 국고채는 채권 영업일 기준이라 먼저 채운다
+    p = kr[kr.close_1530.notna() & ~kr.index.isin(pd.to_datetime(holidays))]
+
+    # 한국 날짜 t ← 미국 날짜 t−1까지의 마지막 값 (그 미국 장은 한국 15:30 전에 끝남)
+    # 미국 휴일은 3영업일까지만 채운다. 더 묵은 값은 결측으로 남는다.
+    us_t = us.ffill(limit=3).assign(us_date=us.index)
+    us_t.index = us_t.index + pd.Timedelta(days=1)
+    p = pd.merge_asof(p, us_t, left_index=True, right_index=True)
+
+    day = p.index.to_series()
+    r = 100 * np.log(p.close_1530).diff()
+    lag = r.abs().shift(1)
+    p = p.assign(
+        r=r, absr=r.abs(),
+        parkinson=100 * np.log(p.high / p.low) / np.sqrt(4 * np.log(2)),
+        t=np.arange(len(p)) - p.index.get_loc(pd.Timestamp(REFORM)),
+        monday=(p.index.day_of_week == 0).astype(int),
+        holiday_adjacent=day.shift(1) != day - pd.offsets.BDay(1),  # 직전 거래일 ≠ 직전 평일 → 공휴일을 낀 수익률
+        ln_vix=np.log(p.vix),
+        d_dollar_abs=chg(p.dollar), d_jpy_abs=chg(p.jpy), d_twd_abs=chg(p.twd),
+        d_us10y_abs=p.us10y.diff().abs(),
+        spread=p.kr10y.shift(1) - p.us10y,  # 국고 10년은 전 거래일 값
+        har_1=lag, har_5=lag.rolling(5).mean(), har_22=lag.rolling(22).mean(),
+    )
+    return p.assign(post=(p.t >= 0).astype(int))[[
+        "close_1530", "r", "absr", "open", "high", "low", "close_end", "parkinson", "t", "post", "monday",
+        "holiday_adjacent", "us_date", "ln_vix", "dollar", "d_dollar_abs", "spread", "d_jpy_abs", "d_twd_abs",
+        "d_us10y_abs", "har_1", "har_5", "har_22"]]
 
 
 if __name__ == "__main__":
