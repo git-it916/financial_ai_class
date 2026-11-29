@@ -23,7 +23,7 @@ function who(agent) {
 }
 
 function fillTable(table, head, rows, emptyText) {
-  const body = rows.length ? rows : [el("tr", {}, el("td", { colSpan: head.length }, emptyText))];
+  const body = rows.length ? rows : [el("tr", {}, el("td", { colSpan: head.length, className: "empty" }, emptyText))];
   table.replaceChildren(
     el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { scope: "col" }, h)))),
     el("tbody", {}, ...body),
@@ -34,30 +34,32 @@ function fillTable(table, head, rows, emptyText) {
 function renderHero({ paper }) {
   const stat = (value, qualifier, label) =>
     el("div", {}, el("dt", {}, label), el("dd", {}, value, el("small", {}, qualifier)));
-  $("why").textContent = `새로 열린 새벽 시간은 원래 하루 변동의 ${pct(paper.gap_share)}만 생기던 조용한 시간이었습니다.`;
+  $("why").textContent = `새로 열린 02~09시는 원래 하루 변동의 ${pct(paper.gap_share)}만 나오던 조용한 시간대였습니다.`;
   $("stats").replaceChildren(
-    stat(`${signed(paper.tau, 3)}%p`, `p = ${f2(paper.tau_p)}`, "시행일 전후 하루 변동의 수준 변화"),
-    stat(pct(paper.gap_share), `시간 길이로는 ${pct(paper.clock_share)}`, "새로 열린 시간에 생기던 변동"),
+    stat(`${signed(paper.tau, 3)}%p`, `p = ${f2(paper.tau_p)}`, "시행 전후 하루 변동 차이"),
+    stat(pct(paper.gap_share), `시간으로는 ${pct(paper.clock_share)}`, "02~09시가 하루 변동에서 차지하던 몫"),
   );
 }
 
+// 결론을 방보다 먼저 보여 줍니다. 재생을 끝까지 봐야 요점을 아는 구조였음.
 function renderTalk({ talk, agents, events }, onDate) {
   const agentOf = Object.fromEntries(agents.map((a) => [a.id, a]));
   const eventOf = Object.fromEntries(events.map((ev) => [ev.id, ev]));
-  $("talk-result").hidden = !talk;
+  $("summary").hidden = !talk;
+  $("talk-log").hidden = !talk;
   if (!talk) {
-    $("talk-note").textContent = "오늘은 토의가 없습니다.";
+    $("talk-note").textContent = "이 기준일엔 토의가 없습니다 (API 키 없이 돌리면 건너뜀).";
     return;
   }
-  $("talk-note").textContent = `LLM 에이전트 ${agents.length}명이 ${talk.date}까지의 자료로 나눈 토의입니다.`;
+  $("talk-note").textContent = `${talk.date} 기준 · 에이전트 ${agents.length}명 · 발언 ${talk.messages.length}개`;
 
   const overall = talk.messages.filter((m) => m.about === "overall");
   const dates = [...new Set(talk.messages.map((m) => m.date).filter(Boolean))].sort().reverse();
   const cited = [...new Set(talk.messages.flatMap((m) => m.event_ids))].map((id) => eventOf[id]);
   $("summary").replaceChildren(
-    ...(overall.length ? overall.map((m) => el("p", {}, m.text)) : [el("p", { className: "muted" }, "종합 발언이 없습니다.")]),
-    ...(dates.length ? [el("p", { className: "muted" }, "짚은 날: ", ...dates.flatMap((day, i) => [...(i ? [", "] : []), dateLink(day, onDate)]))] : []),
-    ...(cited.length ? [el("p", { className: "muted" }, `인용한 사건: ${cited.map((ev) => `${ev.date} ${ev.event}`).join(" / ")}`)] : []),
+    ...(overall.length ? overall.map((m) => el("p", { className: "verdict" }, m.text)) : [el("p", { className: "muted" }, "결론 발언 없음")]),
+    ...(dates.length ? [el("p", { className: "muted" }, "언급한 날 ", ...dates.flatMap((day, i) => [...(i ? [", "] : []), dateLink(day, onDate)]))] : []),
+    ...(cited.length ? [el("p", { className: "muted" }, `언급한 사건 ${cited.map((ev) => `${ev.date} ${ev.event}`).join(" / ")}`)] : []),
   );
 
   $("log").replaceChildren(...talk.messages.map((m, i) => {
@@ -72,13 +74,16 @@ function renderTalk({ talk, agents, events }, onDate) {
 function renderCaptions({ series, breaks, outliers, meta }) {
   const last = series.at(-1);
   const verdict = last.hi == null
-    ? "이날은 예보 범위가 없습니다."
-    : `예보 범위(${f2(last.lo)}~${f2(last.hi)}%)를 ${last.out ? "넘었습니다" : "넘지 않았습니다"}.`;
-  $("daily-lead").textContent = `최근 거래일 ${last.date}의 하루 변동은 ${f2(last.absr)}%이고, ${verdict} (${meta.generated_at.slice(0, 10)} 갱신)`;
-  $("cap-a").textContent = `평소에도 20일에 하루쯤은 범위를 넘습니다. 넘은 날의 비율은 전환 전 ${outliers.n_pre}일 중 ${pct(outliers.share_pre, 1)}, 전환 후 ${outliers.n_post}일 중 ${pct(outliers.share_post, 1)}입니다.`;
+    ? "이날은 예측 범위가 없습니다."
+    : `예측 범위는 ${f2(last.lo)}~${f2(last.hi)}%입니다.${last.out ? " 변동률이 예측 상한을 넘었습니다." : ""}`;
+  $("daily-lead").replaceChildren(
+    `${last.date} 환율 변동률은 절댓값 기준 ${f2(last.absr)}%입니다. ${verdict}`,
+    el("span", { className: "stamp" }, `갱신 ${meta.generated_at.slice(0, 16).replace("T", " ")}`),
+  );
+  $("cap-a").textContent = `예측 상한을 넘은 거래일은 24시간 거래 시행 전 ${outliers.n_pre}일 중 ${pct(outliers.share_pre, 1)}, 시행 후 ${outliers.n_post}일 중 ${pct(outliers.share_post, 1)}였습니다.`;
   const over = Math.abs(breaks.reform_tau) > breaks.threshold;
-  $("cap-b").textContent = `경보선 ±${f2(breaks.threshold)}%p는 전환 전 날짜의 ${pct(breaks.false_alarm)}가 넘도록 잡았습니다. `
-    + `시행일 ${meta.reform}의 τ는 ${signed(breaks.reform_tau, 3)}%p로 경보선 ${over ? "밖" : "안"}입니다. 최근 59거래일은 아직 계산할 수 없습니다.`;
+  $("cap-b").textContent = `경보선은 ±${breaks.threshold.toFixed(3)}%p로, 시행 전 거래일의 ${pct(breaks.false_alarm)}가 이 범위를 벗어나도록 정했습니다. `
+    + `시행일(${meta.reform})의 추정치는 ${signed(breaks.reform_tau, 3)}%p로 ${over ? "경보선을 벗어났습니다" : "기준 범위 안에 있습니다"}. 최근 59거래일의 추정치는 후속 자료가 쌓이면 표시합니다.`;
 }
 
 function chartA(rows, { events, meta }) {
@@ -89,7 +94,7 @@ function chartA(rows, { events, meta }) {
     dots: rows.flatMap((r, i) => (r.out ? [i] : [])),
     // 사건이 쉬는 날에 있으면 바로 다음 거래일에 표시합니다
     marks: events.filter((ev) => ev.date >= rows[0].date).map((ev) => rows.findIndex((r) => r.date >= ev.date)).filter((i) => i >= 0),
-    vline: { i: rows.findIndex((r) => r.date === meta.reform), label: "Reform" },
+    vline: { i: rows.findIndex((r) => r.date === meta.reform), label: "시행일" },
   };
 }
 
@@ -99,13 +104,13 @@ function chartB(rows, { breaks, meta }) {
   const flagged = breaks.spans
     .map((s) => ({ from: rows.findIndex((r) => r.date >= s.start), to: rows.findLastIndex((r) => r.date <= s.end), kind: "flag" }))
     .filter((z) => z.from >= 0 && z.to >= z.from);
-  const pending = known >= 0 && known < rows.length - 1 ? [{ from: known + 1, to: rows.length - 1, kind: "pending", label: "pending" }] : [];
+  const pending = known >= 0 && known < rows.length - 1 ? [{ from: known + 1, to: rows.length - 1, kind: "pending", label: "집계 전" }] : [];
   return {
     dates: rows.map((r) => r.date),
     ys: tau,
     zones: [...flagged, ...pending],
     hlines: [breaks.threshold, -breaks.threshold],
-    vline: { i: rows.findIndex((r) => r.date === meta.reform), label: "Reform" },
+    vline: { i: rows.findIndex((r) => r.date === meta.reform), label: "시행일" },
   };
 }
 
@@ -113,15 +118,15 @@ function readA(row, events) {
   return [
     row.date,
     `|r| ${f2(row.absr)}%`,
-    row.hi == null ? "no band" : `band ${f2(row.lo)}–${f2(row.hi)}%`,
-    ...(row.out ? ["above band"] : []),
+    row.hi == null ? "예측 범위 없음" : `예측 범위 ${f2(row.lo)}~${f2(row.hi)}%`,
+    ...(row.out ? ["예측 상한 초과"] : []),
     ...events.filter((ev) => ev.date === row.date).map((ev) => ev.event),
   ].join(" · ");
 }
 
 function readB(row, threshold) {
-  if (row.tau == null) return `${row.date} · τ pending`;
-  return `${row.date} · τ ${signed(row.tau, 3)}%p${Math.abs(row.tau) > threshold ? " · above threshold" : ""}`;
+  if (row.tau == null) return `${row.date} · 수준 변화 추정치 없음`;
+  return `${row.date} · τ ${signed(row.tau, 3)}%p${Math.abs(row.tau) > threshold ? " · 경보 구간" : ""}`;
 }
 
 function flaggedRows({ series, breaks }, onDate) {
@@ -131,23 +136,33 @@ function flaggedRows({ series, breaks }, onDate) {
     Object.assign(tr.dataset, { from, to });
     return tr;
   };
+  const num = (text) => el("td", { className: "num" }, text);
+  const bound = `±${breaks.threshold.toFixed(3)}%p`;
   return [
     ...series.filter((r) => r.out).map((r) =>
-      row(r.date, r.date, "범위 넘음", el("td", {}, pick(r.date)), `하루 변동 ${f2(r.absr)}%`, `범위 상한 ${f2(r.hi)}%`)),
-    ...breaks.spans.map((s) => (s.start === s.end
-      ? row(s.start, s.end, "경보선 넘음", el("td", {}, pick(s.start)), `수준 변화 ${signed(s.tau, 2)}%p`, `경보선 ±${f2(breaks.threshold)}%p`)
-      : row(s.start, s.end, "경보선 넘음", `${s.start} ~ ${s.end}`,
-          el("td", {}, `수준 변화 ${signed(s.tau, 2)}%p (`, pick(s.peak), "에 가장 큼)"), `경보선 ±${f2(breaks.threshold)}%p`))),
+      row(r.date, r.date, el("td", {}, pick(r.date)), "일간 변동률 |r|", num(`${f2(r.absr)}%`), num(`${f2(r.hi)}%`))),
+    ...breaks.spans.map((s) => {
+      const end = s.start.slice(0, 4) === s.end.slice(0, 4) ? s.end.slice(5) : s.end;
+      const dateCell = s.start === s.end ? el("td", {}, pick(s.start)) : el("td", {},
+        s.start, el("span", { className: "range-end" }, ` ~ ${end}`),
+        el("small", { className: "peak-date" }, "최대 변동일 ", pick(s.peak)));
+      return row(s.start, s.end, dateCell, "수준 변화 τ", num(`${signed(s.tau, 3)}%p`), num(bound));
+    }),
   ].sort((a, b) => b.dataset.from.localeCompare(a.dataset.from)); // 최근 날짜부터
 }
+
+// 출처는 "출처" 대신 사이트 주소로 적어, 누르기 전에 어디인지 보이게 합니다.
+const host = (url) => {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return "출처"; }
+};
 
 function eventRows(events) {
   return [...events].sort((a, b) => b.date.localeCompare(a.date)).map((ev) => el("tr", {},
     el("td", {}, ev.date),
     el("td", { className: "wrap" }, ev.event),
     // javascript: 같은 주소가 링크가 되지 않게 https만 엽니다
-    el("td", {}, ...(typeof ev.source === "string" && ev.source.startsWith("https://")
-      ? [el("a", { href: ev.source, target: "_blank", rel: "noopener noreferrer" }, "출처")] : [])),
+    el("td", { className: "src" }, ...(typeof ev.source === "string" && ev.source.startsWith("https://")
+      ? [el("a", { href: ev.source, target: "_blank", rel: "noopener noreferrer" }, host(ev.source))] : ["—"])),
   ));
 }
 
@@ -184,8 +199,8 @@ function dashboard(d, onDate) {
     if (reveal) figure.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
-  fillTable($("flagged"), ["종류", "날짜", "값", "기준"], flaggedRows(d, onDate), "살펴볼 날이 없습니다.");
-  fillTable($("events"), ["날짜", "사건", "출처"], eventRows(d.events), "사건 달력이 비어 있습니다.");
+  fillTable($("flagged"), ["거래일", "지표", "관측값", "기준값"], flaggedRows(d, onDate), "기준을 넘어선 거래일이 없습니다.");
+  fillTable($("events"), ["날짜", "주요 사건", "출처"], eventRows(d.events), "등록된 사건이 없습니다.");
   for (const b of document.querySelectorAll(".ranges button")) b.onclick = () => { range = b.dataset.range; draw(); };
   draw();
   new ResizeObserver(([entry]) => { // 폭이 바뀔 때만 다시 그립니다
@@ -224,8 +239,9 @@ async function main() {
   const errors = validate(d);
   if (errors.length) throw new Error(`자료 형식이 맞지 않습니다: ${errors[0]}${errors.length > 1 ? ` (외 ${errors.length - 1}건)` : ""}`);
 
-  if (d.meta.sample) banner("info", "예시 자료입니다.");
-  else if (Date.now() - Date.parse(d.meta.generated_at) > STALE_MS) banner("warn", `갱신이 멈췄습니다 (마지막: ${d.meta.generated_at.slice(0, 10)}).`);
+  const idle = Date.now() - Date.parse(d.meta.generated_at);
+  if (d.meta.sample) banner("info", "예시 자료입니다. 숫자와 사건은 실제가 아닙니다.");
+  else if (idle > STALE_MS) banner("warn", `${Math.floor(idle / 86400000)}일째 갱신 없음 (마지막 ${d.meta.generated_at.slice(0, 10)}). python 04_live.py로 다시 받으세요.`);
 
   $("page").hidden = false; // 차트가 폭을 재야 하므로 그리기 전에 보이게 합니다
   renderHero(d);
