@@ -6,6 +6,8 @@
 import json
 import re
 import sqlite3
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import timedelta, timezone
 
@@ -234,27 +236,57 @@ def paper_numbers() -> dict:
             "gap_share": float(t10.at["gap", "var_share"]), "clock_share": float(t10.at["gap", "clock_share"])}
 
 
+RECENT = 20  # 토의가 보는 "최근" 거래일 수 (한 달쯤)
+YEAR_DAYS = 250
+
+
+def reaction_day(date: str, event: str, trading: pd.DatetimeIndex) -> pd.Timestamp | None:
+    """사건이 원/달러 15:30 종가에 처음 반영되는 거래일. 미국 날짜 사건(FOMC)은 한국 다음 거래일이다."""
+    d = pd.Timestamp(date) + pd.Timedelta(days=1 if "미국 날짜" in event else 0)
+    k = trading.searchsorted(d)
+    return trading[k] if k < len(trading) else None
+
+
 def talk_state(p, r, tau, thr, span_list, shares, ev, us) -> dict:
-    """에이전트에게 줄 숫자를 코드가 모두 계산해 둔다. 에이전트는 계산하지 않는다."""
+    """에이전트에게 줄 숫자와 비교 기준을 코드가 모두 계산해 둔다. 에이전트는 계산하지 않는다.
+
+    토의의 질문은 "최신 자료로 봐도 24시간 거래 뒤 변동이 커졌나, 최근 눈여겨볼 날이 있나"다.
+    그래서 숫자마다 비교할 짝(전환 전 평균, 변화가 없어도 나오는 수, 최근 1년)을 같이 준다.
+    예전에는 숫자만 넘겨서 에이전트가 읽어 주기만 했고, 오래된 경보 구간(2026-04)을 매일 다시 꺼냈다.
+    """
     asof = p.index[-1]
-    last = r.reindex(p.index).iloc[-1]
+    rr = r.reindex(p.index)
+    last = rr.iloc[-1]
+    a = p.absr[p.absr.notna() & ~p.holiday_adjacent]  # 논문처럼 공휴일을 낀 날은 뺀다
+    recent, year = a.iloc[-RECENT:], a.iloc[-YEAR_DAYS:]
+    t = p.t.reindex(a.index)
+    pre = a[(t >= -fx.N_MAIN) & (t < 0)]  # 논문 주 표본의 전환 전 구간 (t = −60 ~ −1)
+    top = recent.idxmax()
+    close0 = float(p.close_1530[pd.Timestamp(fx.REFORM)])
     need = asof - pd.offsets.BDay(1)
-    late = {name: ymd(us[name].last_valid_index()) for name in fx.FRED if us[name].last_valid_index() < need}
-    post_out = [d for d in r.index[r.out & (r.index >= fx.REFORM)]]
-    recent_spans = span_list[-3:]
-    flagged = [ymd(d) for d in post_out[-8:]]
-    near = near_events(ev, flagged, recent_spans, p.index)
-    used = {i for ids in near.values() for i in ids}
+
+    events_recent = []
+    for i, d, e in ev[(ev.date >= ymd(recent.index[0])) & (ev.date <= ymd(asof))][["id", "date", "event"]].itertuples(index=False):
+        day = reaction_day(d, e, p.index)
+        if day is not None and day in a.index:
+            events_recent.append({"id": i, "date": d, "event": e, "day": ymd(day), "absr": float(a[day]), "out": bool(rr.out.get(day) is True)})
+    near_top = near_events(ev, [ymd(top)], [], p.index).get(ymd(top), [])
+    used = {x["id"] for x in events_recent} | set(near_top)
     return {
-        "asof": ymd(asof), "close": float(p.close_1530.iloc[-1]), "prev_close": float(p.close_1530.iloc[-2]),
-        "r": float(p.r.iloc[-1]), "absr": float(p.absr.iloc[-1]),
-        "lo": None if pd.isna(last.lo) else float(last.lo), "hi": None if pd.isna(last.hi) else float(last.hi),
-        "out": bool(last.out) if pd.notna(last.out) else False,
-        "late": late, "shares": shares, "threshold": thr, "false_alarm": FALSE_ALARM,
+        "asof": ymd(asof), "close": float(p.close_1530.iloc[-1]), "r": float(p.r.iloc[-1]), "absr": float(p.absr.iloc[-1]),
+        "hi": None if pd.isna(last.hi) else float(last.hi), "out": bool(last.out is True),
+        "vix_late": ymd(us.vix.last_valid_index()) if us.vix.last_valid_index() < need else None,
+        "quiet_pct": round(100 * float((year <= p.absr.iloc[-1]).mean())),  # 최근 1년 중 오늘보다 작게 움직인 날
+        "close_reform": close0, "chg_reform": 100 * (float(p.close_1530.iloc[-1]) / close0 - 1),
+        "recent": {"n": len(recent), "start": ymd(recent.index[0]), "mean": float(recent.mean()), "pre_mean": float(pre.mean()),
+                   "post_mean": float(a[a.index >= fx.REFORM].mean()), "top": ymd(top), "top_absr": float(recent[top]),
+                   "mean_ex_top": float(recent.drop(top).mean()), "n_out": int(rr.out.reindex(recent.index).eq(True).sum()),
+                   "expected_out": RECENT * FALSE_ALARM},
+        "shares": shares, "threshold": thr, "false_alarm": FALSE_ALARM,
         "reform_tau": float(tau.get(pd.Timestamp(fx.REFORM), np.nan)),
-        "post_out": [(ymd(d), float(p.absr[d]), float(r.hi[d])) for d in post_out[-8:]],
-        "spans": recent_spans, "n_spans": len(span_list),
-        "near": near, "events": {i: (d, e) for i, d, e in ev[ev.id.isin(used)][["id", "date", "event"]].itertuples(index=False)},
+        "spans_post": [s for s in span_list if s["end"] >= fx.REFORM], "tau_last": ymd(tau.dropna().index.max()),
+        "events_recent": events_recent, "near_top": near_top,
+        "events": {i: (d, e) for i, d, e in ev[ev.id.isin(used)][["id", "date", "event"]].itertuples(index=False)},
         "paper": paper_numbers(),
     }
 
@@ -315,6 +347,46 @@ def dashboard(rows, thr, span_list, shares, ev, agents, talk, archive, paper, ge
 def write_json(path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
+
+
+# %% 텔레그램 알림 (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID가 .env에 있을 때만)
+def telegram_text(rows: list[dict], shares: dict, talk: dict | None, agents: list[dict]) -> str:
+    """결론 한 줄 → 오늘 숫자 → 발언 전체. 휴대폰 알림에 결론이 먼저 보이게."""
+    last = rows[-1]
+    band = "예보 범위 없음" if last["hi"] is None else f"예보 상한 {last['hi']:.2f}% {'넘음' if last['out'] else '안'}"
+    head = [f"fx24 · {last['date']}"]
+    body = [f"하루 변동 {last['absr']:.2f}% · {band}",
+            f"전환 후 상한을 넘은 날 {shares['share_post']:.1%} ({shares['n_post']}일 중, 변화가 없어도 5%)"]
+    if not talk:
+        return "\n".join(head + body + ["(토의 없음)"])
+    name = {a["id"]: a["name"] for a in agents}
+    verdict = [m["text"] for m in talk["messages"] if m["about"] == "overall"]
+    said = [f"{name[m['speaker']]}: {m['text']}" for m in talk["messages"] if m["about"] != "overall"]
+    return "\n".join(head + verdict + [""] + body + [""] + said)
+
+
+def _telegram(token: str, method: str, data: dict | None = None) -> dict:
+    """봇 토큰이 주소에 들어가므로 오류에는 상태와 텔레그램의 설명만 적는다."""
+    body = urllib.parse.urlencode(data).encode() if data else None
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/{method}", data=body, timeout=30) as res:
+            return json.loads(res.read())
+    except urllib.error.HTTPError as err:
+        raise RuntimeError(f"텔레그램 {method} 실패: HTTP {err.code} {json.loads(err.read() or b'{}').get('description', '')}") from None
+    except urllib.error.URLError as err:
+        raise RuntimeError(f"텔레그램 {method} 실패: {err.reason}") from None
+
+
+def send_telegram(token: str, chat_id: str, text: str) -> None:
+    _telegram(token, "sendMessage", {"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": "true"})
+
+
+def telegram_chats(token: str) -> list[str]:
+    """봇에게 말을 건 대화의 id. TELEGRAM_CHAT_ID를 처음 정할 때 쓴다."""
+    got = _telegram(token, "getUpdates").get("result", [])
+    chats = {u["message"]["chat"]["id"]: u["message"]["chat"].get("username") or u["message"]["chat"].get("title", "")
+             for u in got if "message" in u}
+    return [f"{cid} ({who})" for cid, who in chats.items()]
 
 
 # %% 합성 자료 점검

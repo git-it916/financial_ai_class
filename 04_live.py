@@ -1,11 +1,12 @@
 """대시보드 자료 만들기: 전부 다시 받기 → DB → 탐지 2개 → 토의 → web/feed/dashboard.json.
 
 직접 실행할 때만 돕니다 (예약 실행 없음). 매번 2022-12-01부터 오늘까지를 다시 받습니다.
-ANTHROPIC_API_KEY가 .env에 없으면 토의 없이 내보냅니다. 토의는 기준일마다 한 번만 만듭니다.
+ANTHROPIC_API_KEY가 없으면 로그인된 claude CLI로 토의하고, 둘 다 없으면 토의 없이 내보냅니다. 토의는 기준일마다 한 번만 만듭니다.
 끝에 `node --test web/test.js`로 내보낸 파일이 화면의 약속을 지키는지 확인합니다.
 """
 # %% 설정
 import os
+import shutil
 import subprocess
 from datetime import datetime
 
@@ -56,14 +57,16 @@ asof = rows[-1]["date"]
 talk_msgs = live.load_talk(con, asof)
 if talk_msgs:
     print(f"{asof} 토의는 이미 있습니다 (다시 만들지 않음).")
-elif os.getenv("ANTHROPIC_API_KEY"):
+elif os.getenv("ANTHROPIC_API_KEY") or shutil.which("claude"):
+    # 키가 있으면 API, 없으면 터미널에 로그인된 claude CLI (모델은 같음)
+    client = anthropic.Anthropic() if os.getenv("ANTHROPIC_API_KEY") else agents.ClaudeCLI(shutil.which("claude"))
     state = live.talk_state(p, r, tau, thr, span_list, shares, ev, us)
-    talk_msgs = agents.run_talk(anthropic.Anthropic(), state, {x["date"] for x in rows}, set(ev.id))
+    talk_msgs = agents.run_talk(client, state, {x["date"] for x in rows}, set(ev.id))
     if talk_msgs:
         live.save_talk(con, asof, talk_msgs)
-    print(f"토의: 발언 {len(talk_msgs or [])}개")
+    print(f"토의 ({type(client).__name__}): 발언 {len(talk_msgs or [])}개")
 else:
-    print("ANTHROPIC_API_KEY가 없어 토의 없이 내보냅니다.")
+    print("ANTHROPIC_API_KEY도 claude CLI도 없어 토의 없이 내보냅니다.")
 
 # %% 5. 저장·내보내기
 archive = [d for (d,) in con.execute("SELECT DISTINCT date FROM talks ORDER BY date DESC")]
@@ -80,3 +83,15 @@ with con:
 con.close()
 subprocess.run(["node", "--test", "web/test.js"], cwd=fx.ROOT, check=True, capture_output=True)
 print(f"web/feed/dashboard.json 저장, 화면 약속 점검 통과 ({len(rows)}일, 사건 {len(ev)}개)")
+
+# %% 6. 텔레그램 알림 (자료는 이미 저장됐으므로 실패해도 알리기만 함)
+token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+try:
+    if token and chat:
+        live.send_telegram(token, chat, live.telegram_text(rows, shares, talk, agents.AGENTS))
+        print("텔레그램 보냄")
+    elif token:
+        found = live.telegram_chats(token)
+        print("TELEGRAM_CHAT_ID를 .env에 넣으세요. " + (f"봇과 대화한 id: {', '.join(found)}" if found else "먼저 봇에게 아무 말이나 보내세요."))
+except RuntimeError as err:
+    print(err)

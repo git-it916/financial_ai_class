@@ -55,6 +55,8 @@ button.link { border: 0; padding: 0; font-variant-numeric: tabular-nums; }
 .k-zone::before { width: 16px; height: 10px; background: var(--red); opacity: 0.2; }
 .k-dot::before { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
 .k-mark::before { width: 3px; height: 8px; background: var(--purple); }
+.k-up::before { width: 16px; height: 10px; border-radius: 2px; background: var(--red); }
+.k-down::before { width: 16px; height: 10px; border-radius: 2px; background: var(--blue); }
 .who { font-family: var(--mono); font-weight: 700; color: var(--ink); white-space: nowrap; }
 .who::before { width: 10px; height: 10px; background: var(--who, var(--gray)); }
 
@@ -91,6 +93,15 @@ figcaption { margin-top: 8px; }
 .chart .cursor { stroke: var(--ink); }
 .chart .knob { fill: #fff; stroke: var(--ink); stroke-width: 1.5; }
 .chart .hit { fill: transparent; cursor: crosshair; }
+/* 변동 기록 그림 */
+.chart.exceed { height: 224px; }
+.chart .stem { stroke: var(--red); stroke-width: 1.5; opacity: 0.45; }
+.chart .span.up { fill: var(--red); }
+.chart .span.down { fill: var(--blue); }
+.chart .hit-item { fill: transparent; cursor: pointer; outline: none; }
+.chart .hit-item:focus-visible { stroke: var(--ink); stroke-width: 1.5; }
+details.table-view { margin: 0 0 40px; }
+details.table-view > summary { margin-bottom: 12px; }
 
 /* 거래일과 수치는 자릿수를 맞추고 사건명에는 남은 폭을 줍니다. */
 #p-flagged { max-width: 52rem; }
@@ -159,3 +170,5 @@ main > section h3 { margin-top: 8px; }
 #summary .verdict { font-size: 1.125rem; font-weight: 700; margin-bottom: 4px; }
 details { margin-top: 8px; }
 summary { cursor: pointer; color: var(--dark); font-size: 0.875rem; }
+
+.nowrap { white-space: nowrap; } /* "원/달러"가 / 뒤에서 줄바꿈되지 않게 */

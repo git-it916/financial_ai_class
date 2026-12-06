@@ -1,6 +1,7 @@
 import { lineChart } from "./chart.js";
 import { validate } from "./contract.js";
 import { dateLink, el } from "./dom.js";
+import { exceedChart } from "./exceed.js";
 import { COLORS, mountRoom } from "./room.js";
 
 const TABS = ["daily", "flagged", "talk"]; // 주소 끝의 #이름과 같음
@@ -75,9 +76,9 @@ function renderCaptions({ series, breaks, outliers, meta }) {
   const last = series.at(-1);
   const verdict = last.hi == null
     ? "이날은 예측 범위가 없습니다."
-    : `예측 범위는 ${f2(last.lo)}~${f2(last.hi)}%입니다.${last.out ? " 변동률이 예측 상한을 넘었습니다." : ""}`;
+    : last.out ? `예측 상한 ${f2(last.hi)}%를 넘었습니다.` : `예측 상한 ${f2(last.hi)}% 안쪽입니다.`;
   $("daily-lead").replaceChildren(
-    `${last.date} 환율 변동률은 절댓값 기준 ${f2(last.absr)}%입니다. ${verdict}`,
+    `${last.date} 환율 변동률은 절댓값 기준 ${f2(last.absr)}%로, ${verdict}`,
     el("span", { className: "stamp" }, `갱신 ${meta.generated_at.slice(0, 16).replace("T", " ")}`),
   );
   $("cap-a").textContent = `예측 상한을 넘은 거래일은 24시간 거래 시행 전 ${outliers.n_pre}일 중 ${pct(outliers.share_pre, 1)}, 시행 후 ${outliers.n_post}일 중 ${pct(outliers.share_post, 1)}였습니다.`;
@@ -118,14 +119,17 @@ function readA(row, events) {
   return [
     row.date,
     `|r| ${f2(row.absr)}%`,
-    row.hi == null ? "예측 범위 없음" : `예측 범위 ${f2(row.lo)}~${f2(row.hi)}%`,
+    row.hi == null ? "예측 범위 없음" : row.lo > 0 ? `예측 범위 ${f2(row.lo)}~${f2(row.hi)}%` : `예측 상한 ${f2(row.hi)}%`,
     ...(row.out ? ["예측 상한 초과"] : []),
     ...events.filter((ev) => ev.date === row.date).map((ev) => ev.event),
   ].join(" · ");
 }
 
-function readB(row, threshold) {
-  if (row.tau == null) return `${row.date} · 수준 변화 추정치 없음`;
+function readB(row, threshold, lastTau) {
+  if (row.tau == null) {
+    const tail = lastTau && lastTau.date < row.date ? ` (마지막 추정 ${lastTau.date} ${signed(lastTau.tau, 3)}%p)` : "";
+    return `${row.date} · 수준 변화 추정치 없음${tail}`;
+  }
   return `${row.date} · τ ${signed(row.tau, 3)}%p${Math.abs(row.tau) > threshold ? " · 경보 구간" : ""}`;
 }
 
@@ -151,6 +155,42 @@ function flaggedRows({ series, breaks }, onDate) {
   ].sort((a, b) => b.dataset.from.localeCompare(a.dataset.from)); // 최근 날짜부터
 }
 
+// 변동 기록 그림. 예측 범위가 처음 생긴 날부터 그립니다 (그 전엔 넘을 기준이 없음).
+function exceedFigure({ series, breaks, outliers, events, meta }, onDate) {
+  const start = Math.min(series.findIndex((r) => r.hi != null), ...breaks.spans.map((s) => series.findIndex((r) => r.date >= s.start)));
+  const rows = series.slice(Math.max(0, start));
+  const at = (date) => rows.findIndex((r) => r.date >= date); // 쉬는 날이면 다음 거래일
+  const upto = (date) => rows.findLastIndex((r) => r.date <= date);
+  const nearby = (i) => events.filter((ev) => ev.date > (rows[i - 1]?.date ?? "") && ev.date <= rows[i].date).map((ev) => ev.event);
+
+  const outs = rows.flatMap((r, i) => (r.out ? [{
+    i, ratio: r.absr / r.hi,
+    item: { date: r.date, label: [r.date, `|r| ${f2(r.absr)}%`, `상한 ${f2(r.hi)}%의 ${(r.absr / r.hi).toFixed(1)}배`, ...nearby(i)].join(" · ") },
+  }] : []));
+  const spans = breaks.spans.map((s) => ({
+    from: at(s.start), to: upto(s.end), up: s.tau > 0,
+    item: { date: s.peak, label: `${s.start}${s.end === s.start ? "" : ` ~ ${s.end}`} · 경보 · 수준 변화 최대 ${signed(s.tau, 3)}%p (${s.peak}) · 경보선 ±${breaks.threshold.toFixed(3)}%p` },
+  })).filter((s) => s.from >= 0 && s.to >= s.from);
+  const marks = events.map((ev) => ({ i: at(ev.date), ev })).filter((m) => m.i >= 0)
+    .map(({ i, ev }) => ({ i, item: { date: rows[i].date, label: `${ev.date} · ${ev.event}` } }));
+
+  const n = (share, days) => `${days}일 중 ${Math.round(share * days)}일 (${pct(share, 1)})`;
+  const base = `상한 초과 · 전환 전 ${n(outliers.share_pre, outliers.n_pre)} · 전환 후 ${n(outliers.share_post, outliers.n_post)} · 변화가 없어도 5%`;
+  const read = (item) => { $("read-x").textContent = item ? item.label : base; };
+  const draw = () => exceedChart($("chart-x"), {
+    dates: rows.map((r) => r.date), outs, spans, marks,
+    vline: { i: rows.findIndex((r) => r.date === meta.reform), label: "시행일" },
+    onHover: read, onPick: onDate,
+  });
+  read(null);
+  let width = 0; // 탭이 숨어 있으면 폭이 0이라, 보일 때 처음 그려집니다
+  new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === width) return;
+    width = entry.contentRect.width;
+    draw();
+  }).observe($("fig-x"));
+}
+
 // 출처는 "출처" 대신 사이트 주소로 적어, 누르기 전에 어디인지 보이게 합니다.
 const host = (url) => {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return "출처"; }
@@ -169,6 +209,7 @@ function eventRows(events) {
 // 차트 2개와 표가 날짜 하나를 같이 가리킵니다. 돌려주는 select(date, reveal)로 밖에서도 날짜를 고릅니다.
 function dashboard(d, onDate) {
   const byDate = new Map(d.series.map((r) => [r.date, r]));
+  const lastTau = d.series.findLast((r) => r.tau != null); // 최근 59거래일은 아직 추정치가 없음
   const figure = $("fig-a");
   let range = "year";
   let selected = d.series.at(-1).date;
@@ -180,8 +221,8 @@ function dashboard(d, onDate) {
     const row = byDate.get(selected);
     charts.forEach((c) => c.highlight(selected));
     $("read-a").textContent = readA(row, d.events);
-    $("read-b").textContent = readB(row, d.breaks.threshold);
-    for (const tr of $("flagged").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.from <= selected && selected <= tr.dataset.to);
+    $("read-b").textContent = readB(row, d.breaks.threshold, lastTau);
+    for (const tr of $("flagged-table").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.from <= selected && selected <= tr.dataset.to);
   };
   const draw = () => {
     const visible = rows();
@@ -199,7 +240,7 @@ function dashboard(d, onDate) {
     if (reveal) figure.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
-  fillTable($("flagged"), ["거래일", "지표", "관측값", "기준값"], flaggedRows(d, onDate), "기준을 넘어선 거래일이 없습니다.");
+  fillTable($("flagged-table"), ["거래일", "지표", "관측값", "기준값"], flaggedRows(d, onDate), "기준을 넘어선 거래일이 없습니다.");
   fillTable($("events"), ["날짜", "주요 사건", "출처"], eventRows(d.events), "등록된 사건이 없습니다.");
   for (const b of document.querySelectorAll(".ranges button")) b.onclick = () => { range = b.dataset.range; draw(); };
   draw();
@@ -249,6 +290,7 @@ async function main() {
   // 표·토의·말풍선의 날짜를 누르면 매일 점검 탭으로 가서 그날을 보여 줍니다.
   const openDate = (date) => { openTab("daily"); select(date, true); };
   const select = dashboard(d, openDate);
+  exceedFigure(d, openDate);
   renderTalk(d, openDate);
   const room = mountRoom($("room"), { play: $("play"), next: $("next"), progress: $("progress") }, d, openDate);
   const openTab = tabs(room);
