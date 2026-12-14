@@ -171,7 +171,7 @@ function exceedFigure({ series, breaks, outliers, events, meta }, onDate) {
     from: at(s.start), to: upto(s.end), up: s.tau > 0,
     item: { date: s.peak, label: `${s.start}${s.end === s.start ? "" : ` ~ ${s.end}`} · 경보 · 수준 변화 최대 ${signed(s.tau, 3)}%p (${s.peak}) · 경보선 ±${breaks.threshold.toFixed(3)}%p` },
   })).filter((s) => s.from >= 0 && s.to >= s.from);
-  const marks = events.map((ev) => ({ i: at(ev.date), ev })).filter((m) => m.i >= 0)
+  const marks = events.filter((ev) => ev.date >= rows[0].date).map((ev) => ({ i: at(ev.date), ev })).filter((m) => m.i >= 0)
     .map(({ i, ev }) => ({ i, item: { date: rows[i].date, label: `${ev.date} · ${ev.event}` } }));
 
   const n = (share, days) => `${days}일 중 ${Math.round(share * days)}일 (${pct(share, 1)})`;
